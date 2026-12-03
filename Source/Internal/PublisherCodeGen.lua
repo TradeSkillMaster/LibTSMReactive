@@ -632,7 +632,11 @@ function private.AddLiteral(self, value, raw)
 end
 
 function ReactivePublisherCodeGen.__private:_CompileFunction()
-	assert(not next(private.codeTemp) and private.codeIndentation == 0)
+	-- Start from a clean state in case a previous compile was interrupted by an error (such as the game's script
+	-- time limit), which would otherwise leave these shared temp tables in a bad state for every future compile
+	wipe(private.codeTemp)
+	wipe(private.argCommentTemp)
+	private.codeIndentation = 0
 	private.InsertBlockStartCode()
 	local numSteps = #self._steps
 	local shareDepth, numCancellables = 0, 0

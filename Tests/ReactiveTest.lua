@@ -403,3 +403,30 @@ function TestState:TestFlatMap()
 	state1.str = "B"
 	assertEquals(publishedValues, {1, 2, 3})
 end
+
+function TestState:TestErrorWhileAddingStep()
+	local state = Reactive.CreateStateSchema("TestErrorWhileAddingStep")
+		:AddNumberField("num", 0)
+		:Commit()
+		:CreateState()
+		:SetAutoStore(private.cancellables)
+
+	-- The method name isn't a string, so this errors after the first two args of the step were already added
+	assertError(function()
+		state:Publisher("num")
+			:FlatMapCallMethod(function() end, {}, 123)
+	end)
+	-- The failed publisher is never finished, so forget about its pooled objects to keep the leak check in tearDown() happy
+	wipe(Locals["LibTSMReactive.Internal.PublisherSchema"].private.objectPool._state)
+	wipe(Locals["LibTSMReactive.Internal.PublisherCodeGen"].private.objectPool._state)
+
+	-- Publishers created afterwards should still work
+	local publishedValues = {}
+	state:Publisher("num")
+		:ToStringFormat("v=%s")
+		:CallFunction(function(value) tinsert(publishedValues, value) end)
+	assertEquals(publishedValues, {"v=0"})
+
+	state.num = 1
+	assertEquals(publishedValues, {"v=0", "v=1"})
+end
