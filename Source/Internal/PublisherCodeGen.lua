@@ -13,13 +13,12 @@ local Table = LibTSMReactive:From("LibTSMUtil"):Include("Lua.Table")
 local Vararg = LibTSMReactive:From("LibTSMUtil"):Include("Lua.Vararg")
 local ObjectPool = LibTSMReactive:From("LibTSMUtil"):IncludeClassType("ObjectPool")
 local StringBuilder = LibTSMReactive:From("LibTSMUtil"):IncludeClassType("StringBuilder")
-local Hash = LibTSMReactive:From("LibTSMUtil"):Include("Util.Hash")
 local private = {
 	objectPool = ObjectPool.New("PUBLISHER_CODE_GEN", ReactivePublisherCodeGen, 1),
 	argCommentTemp = {},
 	codeTemp = {},
 	codeIndentation = 0,
-	cache = {}, ---@type table<number,CompiledPublisherObject>
+	cache = {}, ---@type table<string,CompiledPublisherObject>
 	stringBuilder = nil,
 	indentationCache = {},
 }
@@ -100,6 +99,7 @@ local TERMINAL_STEPS = {
 ---@field ignoreOptimization boolean
 ---@field isUnoptimizable boolean
 ---@field commentName string
+---@field cacheKeyToken string
 
 
 
@@ -345,7 +345,11 @@ STEP_INFO[STEP.FLAT_MAP_CALL_METHOD].codeTemplate =
     :Stored()
 end]=]
 do
+	local nextStepId = 1
 	for stepType, info in pairs(STEP_INFO) do
+		-- A short token which identifies the step type in the compiled code cache key (see Commit())
+		info.cacheKeyToken = "S"..nextStepId..";"
+		nextStepId = nextStepId + 1
 		-- Precompute the name used in the code comments (i.e. "PUBLISHER_STEP.MAP_WITH_KEY" -> "MapWithKey")
 		local stepName = strmatch(tostring(stepType), "^PUBLISHER_STEP%.(.+)$")
 		assert(stepName)
@@ -383,7 +387,8 @@ end
 -- ============================================================================
 
 function ReactivePublisherCodeGen.__private:__init()
-	self._hash = nil
+	-- The parts of the key for the compiled code cache: the step types and literals, which together determine the code
+	self._cacheKeyParts = {}
 	self._steps = {} ---@type PublisherStepInfo[]
 	self._args = {}
 	-- The code comments are only needed when compiling, which is rare since compiled code is cached, so we just
@@ -402,7 +407,7 @@ function ReactivePublisherCodeGen.__private:__init()
 end
 
 function ReactivePublisherCodeGen.__private:_Release()
-	self._hash = nil
+	wipe(self._cacheKeyParts)
 	wipe(self._steps)
 	Table.WipeAndDeallocate(self._args)
 	Table.WipeAndDeallocate(self._commentArgs)
@@ -436,7 +441,7 @@ function ReactivePublisherCodeGen:AddStep(stepType, ...)
 	local info = STEP_INFO[stepType]
 	assert(info)
 	tinsert(self._steps, info)
-	self._hash = Hash.Calculate(tostring(stepType), self._hash)
+	tinsert(self._cacheKeyParts, info.cacheKeyToken)
 	local stepNum = #self._steps
 
 	-- Handle share steps specially
@@ -526,11 +531,15 @@ function ReactivePublisherCodeGen:Commit(context, optimizeKeys)
 	Table.CopyFrom(context, self._args)
 	Table.CopyFrom(optimizeKeys, self._optimizeKeys)
 	local optimizeResult = self._optimizeResult
-	local hash = self._hash
-	assert(hash)
-	private.cache[hash] = private.cache[hash] or CompiledPublisher.Create(self:_CompileFunction())
+	assert(#self._cacheKeyParts > 0)
+	local cacheKey = table.concat(self._cacheKeyParts)
+	local compiledObj = private.cache[cacheKey]
+	if not compiledObj then
+		compiledObj = CompiledPublisher.Create(self:_CompileFunction())
+		private.cache[cacheKey] = compiledObj
+	end
 	self:_Release()
-	return private.cache[hash], optimizeResult
+	return compiledObj, optimizeResult
 end
 
 
@@ -598,8 +607,6 @@ function ReactivePublisherCodeGen.__private:_AddIgnoreVar()
 end
 
 function ReactivePublisherCodeGen.__private:_AddLiteral(value, raw)
-	-- Add the literal to our hash
-	self._hash = Hash.Calculate(value, self._hash)
 	local valueType = type(value)
 	if raw then
 		assert(valueType == "string")
@@ -608,6 +615,8 @@ function ReactivePublisherCodeGen.__private:_AddLiteral(value, raw)
 	else
 		value = tostring(value)
 	end
+	-- Add the literal's code to the cache key, prefixed with its length so the key is unambiguous
+	tinsert(self._cacheKeyParts, "L"..#value..":"..value)
 	local stepNum = #self._steps
 	if self._literals[stepNum] then
 		-- Store a 2nd literal at the negative index
