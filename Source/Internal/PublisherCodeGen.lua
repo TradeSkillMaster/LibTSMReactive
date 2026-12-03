@@ -99,6 +99,7 @@ local TERMINAL_STEPS = {
 ---@field isTerminal boolean
 ---@field ignoreOptimization boolean
 ---@field isUnoptimizable boolean
+---@field commentName string
 
 
 
@@ -345,6 +346,11 @@ STEP_INFO[STEP.FLAT_MAP_CALL_METHOD].codeTemplate =
 end]=]
 do
 	for stepType, info in pairs(STEP_INFO) do
+		-- Precompute the name used in the code comments (i.e. "PUBLISHER_STEP.MAP_WITH_KEY" -> "MapWithKey")
+		local stepName = strmatch(tostring(stepType), "^PUBLISHER_STEP%.(.+)$")
+		assert(stepName)
+		stepName = gsub(stepName, "([^_]+)", function(part) return strsub(part, 1, 1)..strlower(strsub(part, 2)) end)
+		info.commentName = gsub(stepName, "_", "")
 		info.isTerminal = TERMINAL_STEPS[stepType] or false
 		info.ignoreOptimization = OPTIMIZATION_IGNORED_STEPS[stepType] or info.isTerminal
 		info.isUnoptimizable = UNOPTIMIZABLE_STEPS[stepType] or false
@@ -380,7 +386,12 @@ function ReactivePublisherCodeGen.__private:__init()
 	self._hash = nil
 	self._steps = {} ---@type PublisherStepInfo[]
 	self._args = {}
-	self._comment = {}
+	-- The code comments are only needed when compiling, which is rare since compiled code is cached, so we just
+	-- store what's needed to build them: 4 entries (arg, argType, argNum, numArgs) per arg in the order they were added
+	self._commentArgs = {}
+	self._numCommentArgs = 0
+	self._firstCommentArgIndex = {}
+	self._lastCommentArgIndex = {}
 	self._firstArgIndex = {}
 	self._totalNumArgs = 0
 	self._firstIgnoreVarIndex = {}
@@ -394,7 +405,10 @@ function ReactivePublisherCodeGen.__private:_Release()
 	self._hash = nil
 	wipe(self._steps)
 	Table.WipeAndDeallocate(self._args)
-	Table.WipeAndDeallocate(self._comment)
+	Table.WipeAndDeallocate(self._commentArgs)
+	self._numCommentArgs = 0
+	wipe(self._firstCommentArgIndex)
+	wipe(self._lastCommentArgIndex)
 	wipe(self._firstArgIndex)
 	self._totalNumArgs = 0
 	wipe(self._firstIgnoreVarIndex)
@@ -435,13 +449,12 @@ function ReactivePublisherCodeGen:AddStep(stepType, ...)
 			self._optimizeResult = false
 			wipe(self._optimizeKeys)
 		end
-		self:_AddComment(stepType, "")
 		return
 	end
 
 	-- Process the args
 	local numVarargArgs = 0
-	assert(#private.argCommentTemp == 0)
+	self._firstCommentArgIndex[stepNum] = self._numCommentArgs + 1
 	for i, argType in ipairs(info.argTypes) do
 		if argType == ARG_TYPE.VARARG_STRING then
 			numVarargArgs = numArgs - i + 1
@@ -459,8 +472,7 @@ function ReactivePublisherCodeGen:AddStep(stepType, ...)
 			self:_AddTypedArg(arg, argType, i, numArgs)
 		end
 	end
-	self:_AddComment(stepType, table.concat(private.argCommentTemp, ","))
-	wipe(private.argCommentTemp)
+	self._lastCommentArgIndex[stepNum] = self._numCommentArgs
 	if info.numExtraContextArgs then
 		assert(self._firstArgIndex[stepNum])
 		self._totalNumArgs = self._totalNumArgs + info.numExtraContextArgs
@@ -527,31 +539,41 @@ end
 -- Private Class Methods
 -- ============================================================================
 
-function ReactivePublisherCodeGen.__private:_AddComment(stepType, argsStr)
-	local stepNum = #self._steps
-	local stepName = strmatch(tostring(stepType), "^PUBLISHER_STEP%.(.+)$")
-	assert(stepName)
-	stepName = gsub(stepName, "([^_]+)", private.UpperCamelCaseHelper)
-	stepName = gsub(stepName, "_", "")
-	self._comment[stepNum] = format("%s(%s)", stepName, argsStr)
+function ReactivePublisherCodeGen.__private:_GetComment(stepNum)
+	local info = self._steps[stepNum]
+	local firstIndex = self._firstCommentArgIndex[stepNum]
+	if not firstIndex then
+		-- Share steps have no args
+		return info.commentName.."()"
+	end
+	local argComments = private.argCommentTemp
+	assert(#argComments == 0)
+	local commentArgs = self._commentArgs
+	for i = firstIndex, self._lastCommentArgIndex[stepNum], 4 do
+		local argComment = private.GetArgComment(commentArgs[i], commentArgs[i + 1], commentArgs[i + 2], commentArgs[i + 3])
+		if argComment then
+			tinsert(argComments, argComment)
+		end
+	end
+	local comment = format("%s(%s)", info.commentName, table.concat(argComments, ","))
+	wipe(argComments)
+	return comment
 end
 
 function ReactivePublisherCodeGen.__private:_AddTypedArg(arg, argType, argNum, numArgs)
 	local passedArgType = type(arg)
 	assert(ARG_TYPE_CHECK_FUNC[argType](passedArgType))
+	-- Store what's needed to build the comment later (see private.GetArgComment())
+	local commentArgIndex = self._numCommentArgs
+	self._commentArgs[commentArgIndex + 1] = arg
+	self._commentArgs[commentArgIndex + 2] = argType
+	self._commentArgs[commentArgIndex + 3] = argNum
+	self._commentArgs[commentArgIndex + 4] = numArgs
+	self._numCommentArgs = commentArgIndex + 4
 	if argType == ARG_TYPE.STATE_EXPRESSION then
 		local expression = arg --[[@as ReactiveStateExpression]]
 		self:_AddLiteral(gsub(expression:GetCode(), "\n", "\n  "), true)
-		tinsert(private.argCommentTemp, "[["..expression:GetOriginalExpression().."]]")
 		return
-	elseif passedArgType == "string" then
-		tinsert(private.argCommentTemp, "\""..arg.."\"")
-	elseif passedArgType == "number" or passedArgType == "boolean" then
-		tinsert(private.argCommentTemp, tostring(arg))
-	elseif argNum < numArgs and passedArgType == "nil" then
-		tinsert(private.argCommentTemp, "nil")
-	elseif argNum < numArgs or (argNum == numArgs and passedArgType ~= "nil") then
-		tinsert(private.argCommentTemp, "<"..tostring(arg)..">")
 	end
 	if ARG_TYPE_IS_LITERAL[argType] and argNum then
 		self:_AddLiteral(arg)
@@ -602,7 +624,7 @@ function ReactivePublisherCodeGen.__private:_CompileFunction()
 	local numSteps = #self._steps
 	local shareDepth, numCancellables = 0, 0
 	for stepNum, info in ipairs(self._steps) do
-		private.InsertIndentedCode("-- "..self._comment[stepNum])
+		private.InsertIndentedCode("-- "..self:_GetComment(stepNum))
 		local endSharedDataBlock = false
 		if info.shareType == SHARE_TYPE.START then
 			assert(not info.hasCancellable)
@@ -696,8 +718,31 @@ end
 -- Private Helper Functions
 -- ============================================================================
 
-function private.UpperCamelCaseHelper(part)
-	return strsub(part, 1, 1)..strlower(strsub(part, 2))
+---Gets the comment string for an argument as it appears in the generated code (or nil if it's omitted).
+---@param arg any The argument
+---@param argType EnumValue The argument type
+---@param argNum? number The argument number
+---@param numArgs? number The number of arguments passed to the step
+---@return string?
+function private.GetArgComment(arg, argType, argNum, numArgs)
+	if argType == ARG_TYPE.STATE_EXPRESSION then
+		local expression = arg --[[@as ReactiveStateExpression]]
+		return "[["..expression:GetOriginalExpression().."]]"
+	end
+	local passedArgType = type(arg)
+	if passedArgType == "string" then
+		return "\""..arg.."\""
+	elseif passedArgType == "number" or passedArgType == "boolean" then
+		return tostring(arg)
+	end
+	-- Only string args (the keys of vararg steps) are passed without an arg number
+	assert(argNum and numArgs)
+	if argNum < numArgs and passedArgType == "nil" then
+		return "nil"
+	elseif argNum < numArgs or (argNum == numArgs and passedArgType ~= "nil") then
+		return "<"..tostring(arg)..">"
+	end
+	return nil
 end
 
 function private.InsertBlockStartCode()
