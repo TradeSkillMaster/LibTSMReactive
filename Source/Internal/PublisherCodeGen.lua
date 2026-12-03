@@ -464,17 +464,17 @@ function ReactivePublisherCodeGen:AddStep(stepType, ...)
 		if argType == ARG_TYPE.VARARG_STRING then
 			numVarargArgs = numArgs - i + 1
 			assert(numVarargArgs > 0 and numVarargArgs <= MAX_VARARG_ARGS)
-			self:_AddArg(numVarargArgs)
+			private.AddArg(self, numVarargArgs)
 			for j = i, numArgs do
 				local key = select(j, ...)
-				self:_AddTypedArg(key, ARG_TYPE.STRING)
+				private.AddTypedArg(self, key, ARG_TYPE.STRING)
 				if info.numIgnoreContext then
-					self:_AddIgnoreVar()
+					private.AddIgnoreVar(self)
 				end
 			end
 		else
 			local arg = select(i, ...)
-			self:_AddTypedArg(arg, argType, i, numArgs)
+			private.AddTypedArg(self, arg, argType, i, numArgs)
 		end
 	end
 	self._lastCommentArgIndex[stepNum] = self._numCommentArgs
@@ -569,7 +569,8 @@ function ReactivePublisherCodeGen.__private:_GetComment(stepNum)
 	return comment
 end
 
-function ReactivePublisherCodeGen.__private:_AddTypedArg(arg, argType, argNum, numArgs)
+---@param self ReactivePublisherCodeGen
+function private.AddTypedArg(self, arg, argType, argNum, numArgs)
 	local passedArgType = type(arg)
 	assert(ARG_TYPE_CHECK_FUNC[argType](passedArgType))
 	-- Store what's needed to build the comment later (see private.GetArgComment())
@@ -581,17 +582,18 @@ function ReactivePublisherCodeGen.__private:_AddTypedArg(arg, argType, argNum, n
 	self._numCommentArgs = commentArgIndex + 4
 	if argType == ARG_TYPE.STATE_EXPRESSION then
 		local expression = arg --[[@as ReactiveStateExpression]]
-		self:_AddLiteral(gsub(expression:GetCode(), "\n", "\n  "), true)
+		private.AddLiteral(self, gsub(expression:GetCode(), "\n", "\n  "), true)
 		return
 	end
 	if ARG_TYPE_IS_LITERAL[argType] and argNum then
-		self:_AddLiteral(arg)
+		private.AddLiteral(self, arg)
 	else
-		self:_AddArg(arg)
+		private.AddArg(self, arg)
 	end
 end
 
-function ReactivePublisherCodeGen.__private:_AddArg(arg)
+---@param self ReactivePublisherCodeGen
+function private.AddArg(self, arg)
 	local stepNum = #self._steps
 	local argIndex = self._totalNumArgs + 1
 	self._totalNumArgs = argIndex
@@ -599,14 +601,16 @@ function ReactivePublisherCodeGen.__private:_AddArg(arg)
 	self._firstArgIndex[stepNum] = self._firstArgIndex[stepNum] or argIndex
 end
 
-function ReactivePublisherCodeGen.__private:_AddIgnoreVar()
+---@param self ReactivePublisherCodeGen
+function private.AddIgnoreVar(self)
 	local stepNum = #self._steps
 	local argIndex = self._totalNumIgnoreVars + 1
 	self._totalNumIgnoreVars = argIndex
 	self._firstIgnoreVarIndex[stepNum] = self._firstIgnoreVarIndex[stepNum] or argIndex
 end
 
-function ReactivePublisherCodeGen.__private:_AddLiteral(value, raw)
+---@param self ReactivePublisherCodeGen
+function private.AddLiteral(self, value, raw)
 	local valueType = type(value)
 	if raw then
 		assert(valueType == "string")
