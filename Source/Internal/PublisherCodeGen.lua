@@ -98,7 +98,6 @@ local TERMINAL_STEPS = {
 ---@field isTerminal boolean
 ---@field ignoreOptimization boolean
 ---@field isUnoptimizable boolean
----@field cacheKeyPart string
 
 
 
@@ -348,7 +347,6 @@ do
 		info.isTerminal = TERMINAL_STEPS[stepType] or false
 		info.ignoreOptimization = OPTIMIZATION_IGNORED_STEPS[stepType] or info.isTerminal
 		info.isUnoptimizable = UNOPTIMIZABLE_STEPS[stepType] or false
-		info.cacheKeyPart = tostring(stepType)..";"
 		for i, argType in ipairs(info.argTypes) do
 			if argType == ARG_TYPE.VARARG_STRING or argType == ARG_TYPE.STATE_EXPRESSION then
 				assert(i == #info.argTypes)
@@ -378,7 +376,7 @@ end
 -- ============================================================================
 
 function ReactivePublisherCodeGen.__private:__init()
-	self._cacheKeyParts = {}
+	self._cacheKey = {}
 	self._steps = {} ---@type PublisherStepInfo[]
 	self._args = {}
 	self._comment = {}
@@ -392,7 +390,7 @@ function ReactivePublisherCodeGen.__private:__init()
 end
 
 function ReactivePublisherCodeGen.__private:_Release()
-	wipe(self._cacheKeyParts)
+	wipe(self._cacheKey)
 	wipe(self._steps)
 	Table.WipeAndDeallocate(self._args)
 	Table.WipeAndDeallocate(self._comment)
@@ -423,6 +421,7 @@ function ReactivePublisherCodeGen:AddStep(stepType, ...)
 	local info = STEP_INFO[stepType]
 	assert(info)
 	tinsert(self._steps, info)
+	tinsert(self._cacheKey, tostring(stepType))
 	local stepNum = #self._steps
 
 	-- Handle share steps specially
@@ -514,7 +513,7 @@ function ReactivePublisherCodeGen:Commit(context, optimizeKeys)
 	Table.CopyFrom(context, self._args)
 	Table.CopyFrom(optimizeKeys, self._optimizeKeys)
 	local optimizeResult = self._optimizeResult
-	local cacheKey = self:_GetCacheKey()
+	local cacheKey = table.concat(self._cacheKey, ";")
 	private.cache[cacheKey] = private.cache[cacheKey] or CompiledPublisher.Create(self:_CompileFunction())
 	self:_Release()
 	return private.cache[cacheKey], optimizeResult
@@ -583,6 +582,7 @@ function ReactivePublisherCodeGen.__private:_AddLiteral(value, raw)
 	else
 		value = tostring(value)
 	end
+	tinsert(self._cacheKey, #value..":"..value)
 	local stepNum = #self._steps
 	if self._literals[stepNum] then
 		-- Store a 2nd literal at the negative index
@@ -591,22 +591,6 @@ function ReactivePublisherCodeGen.__private:_AddLiteral(value, raw)
 	else
 		self._literals[stepNum] = value
 	end
-end
-
-function ReactivePublisherCodeGen.__private:_GetCacheKey()
-	local parts = self._cacheKeyParts
-	for stepNum, info in ipairs(self._steps) do
-		tinsert(parts, info.cacheKeyPart)
-		local literal = self._literals[stepNum]
-		if literal then
-			tinsert(parts, #literal..":"..literal)
-			local literal2 = self._literals[-stepNum]
-			if literal2 then
-				tinsert(parts, #literal2..":"..literal2)
-			end
-		end
-	end
-	return table.concat(parts)
 end
 
 function ReactivePublisherCodeGen.__private:_CompileFunction()
