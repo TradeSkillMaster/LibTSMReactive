@@ -98,6 +98,7 @@ local TERMINAL_STEPS = {
 ---@field isTerminal boolean
 ---@field ignoreOptimization boolean
 ---@field isUnoptimizable boolean
+---@field commentName string
 
 
 
@@ -347,6 +348,10 @@ do
 		info.isTerminal = TERMINAL_STEPS[stepType] or false
 		info.ignoreOptimization = OPTIMIZATION_IGNORED_STEPS[stepType] or info.isTerminal
 		info.isUnoptimizable = UNOPTIMIZABLE_STEPS[stepType] or false
+		local stepName = strmatch(tostring(stepType), "^PUBLISHER_STEP%.(.+)$")
+		assert(stepName)
+		stepName = gsub(stepName, "([^_]+)", function(part) return strsub(part, 1, 1)..strlower(strsub(part, 2)) end)
+		info.commentName = gsub(stepName, "_", "")
 		for i, argType in ipairs(info.argTypes) do
 			if argType == ARG_TYPE.VARARG_STRING or argType == ARG_TYPE.STATE_EXPRESSION then
 				assert(i == #info.argTypes)
@@ -526,12 +531,7 @@ end
 -- ============================================================================
 
 function ReactivePublisherCodeGen.__private:_AddComment(stepType, argsStr)
-	local stepNum = #self._steps
-	local stepName = strmatch(tostring(stepType), "^PUBLISHER_STEP%.(.+)$")
-	assert(stepName)
-	stepName = gsub(stepName, "([^_]+)", private.UpperCamelCaseHelper)
-	stepName = gsub(stepName, "_", "")
-	self._comment[stepNum] = format("%s(%s)", stepName, argsStr)
+	self._comment[#self._steps] = format("%s(%s)", STEP_INFO[stepType].commentName, argsStr)
 end
 
 function ReactivePublisherCodeGen.__private:_AddTypedArg(arg, argType, argNum, numArgs)
@@ -692,10 +692,6 @@ end
 -- ============================================================================
 -- Private Helper Functions
 -- ============================================================================
-
-function private.UpperCamelCaseHelper(part)
-	return strsub(part, 1, 1)..strlower(strsub(part, 2))
-end
 
 function private.InsertBlockStartCode()
 	private.InsertIndentedCode("repeat")
