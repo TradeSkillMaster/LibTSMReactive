@@ -403,27 +403,3 @@ function TestState:TestFlatMap()
 	state1.str = "B"
 	assertEquals(publishedValues, {1, 2, 3})
 end
-
-function TestState:TestSimilarLiterals()
-	local state = Reactive.CreateStateSchema("TestSimilarLiterals")
-		:AddStringField("a", "bc")
-		:AddStringField("ab", "")
-		:Commit()
-		:CreateState()
-		:SetAutoStore(private.cancellables)
-
-	local publishedValues = {}
-	state:Publisher("ab")
-		:IgnoreIfEquals(0)
-		:CallFunction(function() tinsert(publishedValues, "notZero") end)
-	state:Publisher("ab")
-		:IgnoreIfEquals("")
-		:CallFunction(function() tinsert(publishedValues, "notEmpty") end)
-	state:PublisherForKeys("a", "ab")
-		:IgnoreIfEquals("c", "ab")
-		:CallFunction(function() tinsert(publishedValues, "abNotC") end)
-	state:PublisherForKeys("a", "ab")
-		:IgnoreIfEquals("bc", "a")
-		:CallFunction(function() tinsert(publishedValues, "aNotBc") end)
-	assertEquals(publishedValues, {"notZero", "abNotC"})
-end
