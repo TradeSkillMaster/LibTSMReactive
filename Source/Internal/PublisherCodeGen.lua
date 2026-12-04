@@ -13,13 +13,12 @@ local Table = LibTSMReactive:From("LibTSMUtil"):Include("Lua.Table")
 local Vararg = LibTSMReactive:From("LibTSMUtil"):Include("Lua.Vararg")
 local ObjectPool = LibTSMReactive:From("LibTSMUtil"):IncludeClassType("ObjectPool")
 local StringBuilder = LibTSMReactive:From("LibTSMUtil"):IncludeClassType("StringBuilder")
-local Hash = LibTSMReactive:From("LibTSMUtil"):Include("Util.Hash")
 local private = {
 	objectPool = ObjectPool.New("PUBLISHER_CODE_GEN", ReactivePublisherCodeGen, 1),
 	argCommentTemp = {},
 	codeTemp = {},
 	codeIndentation = 0,
-	cache = {}, ---@type table<number,CompiledPublisherObject>
+	cache = {}, ---@type table<string,CompiledPublisherObject>
 	stringBuilder = nil,
 	indentationCache = {},
 }
@@ -99,6 +98,7 @@ local TERMINAL_STEPS = {
 ---@field isTerminal boolean
 ---@field ignoreOptimization boolean
 ---@field isUnoptimizable boolean
+---@field cacheKeyPart string
 
 
 
@@ -348,6 +348,7 @@ do
 		info.isTerminal = TERMINAL_STEPS[stepType] or false
 		info.ignoreOptimization = OPTIMIZATION_IGNORED_STEPS[stepType] or info.isTerminal
 		info.isUnoptimizable = UNOPTIMIZABLE_STEPS[stepType] or false
+		info.cacheKeyPart = tostring(stepType)..";"
 		for i, argType in ipairs(info.argTypes) do
 			if argType == ARG_TYPE.VARARG_STRING or argType == ARG_TYPE.STATE_EXPRESSION then
 				assert(i == #info.argTypes)
@@ -377,7 +378,7 @@ end
 -- ============================================================================
 
 function ReactivePublisherCodeGen.__private:__init()
-	self._hash = nil
+	self._cacheKeyParts = {}
 	self._steps = {} ---@type PublisherStepInfo[]
 	self._args = {}
 	self._comment = {}
@@ -391,7 +392,7 @@ function ReactivePublisherCodeGen.__private:__init()
 end
 
 function ReactivePublisherCodeGen.__private:_Release()
-	self._hash = nil
+	wipe(self._cacheKeyParts)
 	wipe(self._steps)
 	Table.WipeAndDeallocate(self._args)
 	Table.WipeAndDeallocate(self._comment)
@@ -422,7 +423,6 @@ function ReactivePublisherCodeGen:AddStep(stepType, ...)
 	local info = STEP_INFO[stepType]
 	assert(info)
 	tinsert(self._steps, info)
-	self._hash = Hash.Calculate(tostring(stepType), self._hash)
 	local stepNum = #self._steps
 
 	-- Handle share steps specially
@@ -514,11 +514,10 @@ function ReactivePublisherCodeGen:Commit(context, optimizeKeys)
 	Table.CopyFrom(context, self._args)
 	Table.CopyFrom(optimizeKeys, self._optimizeKeys)
 	local optimizeResult = self._optimizeResult
-	local hash = self._hash
-	assert(hash)
-	private.cache[hash] = private.cache[hash] or CompiledPublisher.Create(self:_CompileFunction())
+	local cacheKey = self:_GetCacheKey()
+	private.cache[cacheKey] = private.cache[cacheKey] or CompiledPublisher.Create(self:_CompileFunction())
 	self:_Release()
-	return private.cache[hash], optimizeResult
+	return private.cache[cacheKey], optimizeResult
 end
 
 
@@ -576,8 +575,6 @@ function ReactivePublisherCodeGen.__private:_AddIgnoreVar()
 end
 
 function ReactivePublisherCodeGen.__private:_AddLiteral(value, raw)
-	-- Add the literal to our hash
-	self._hash = Hash.Calculate(value, self._hash)
 	local valueType = type(value)
 	if raw then
 		assert(valueType == "string")
@@ -594,6 +591,22 @@ function ReactivePublisherCodeGen.__private:_AddLiteral(value, raw)
 	else
 		self._literals[stepNum] = value
 	end
+end
+
+function ReactivePublisherCodeGen.__private:_GetCacheKey()
+	local parts = self._cacheKeyParts
+	for stepNum, info in ipairs(self._steps) do
+		tinsert(parts, info.cacheKeyPart)
+		local literal = self._literals[stepNum]
+		if literal then
+			tinsert(parts, #literal..":"..literal)
+			local literal2 = self._literals[-stepNum]
+			if literal2 then
+				tinsert(parts, #literal2..":"..literal2)
+			end
+		end
+	end
+	return table.concat(parts)
 end
 
 function ReactivePublisherCodeGen.__private:_CompileFunction()
