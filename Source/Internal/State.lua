@@ -23,6 +23,7 @@ local private = {
 ---@field schema ReactiveStateSchema
 ---@field data table<string,any>
 ---@field publishers table<ReactivePublisher,number>|ReactivePublisher[]
+---@field publisherKeys table<ReactivePublisher,table<string,boolean>>
 ---@field deferredPublishers ReactivePublisher[]
 ---@field disabled table<ReactivePublisher,boolean|nil>
 ---@field autoDeferred boolean
@@ -204,10 +205,12 @@ end
 
 ---@private
 ---@param publisher ReactivePublisher
-function STATE_METHODS:_AddPublisher(publisher)
+---@param keys table<string,boolean>
+function STATE_METHODS:_AddPublisher(publisher, keys)
 	local context = private.stateContext[self]
 	assert(not context.publishers[publisher])
 	context.publishers[publisher] = private.nextPublisherId
+	context.publisherKeys[publisher] = keys
 	private.nextPublisherId = private.nextPublisherId + 1
 	if context.autoDeferred then
 		tinsert(context.deferredPublishers, publisher)
@@ -222,6 +225,7 @@ function STATE_METHODS:_RemovePublisher(publisher)
 	local context = private.stateContext[self]
 	assert(context.publishers[publisher])
 	context.publishers[publisher] = nil
+	context.publisherKeys[publisher] = nil
 	context.disabled[publisher] = nil
 	assert(Table.RemoveByValue(context.publishers, publisher) + Table.RemoveByValue(context.deferredPublishers, publisher) == 1)
 end
@@ -276,14 +280,17 @@ function STATE_METHODS:_CallPublishersHandleData(key)
 	local maxId = 0
 	for i = 1, #context.publishers do
 		local publisher = context.publishers[i]
-		context.dataChangeTemp[i] = publisher
+		if key == nil or context.publisherKeys[publisher][key] then
+			tinsert(context.dataChangeTemp, publisher)
+		end
 		local id = context.publishers[publisher]
 		maxId = id > maxId and id or maxId
 	end
-	local insertOffset = #context.dataChangeTemp
 	for i = 1, #context.deferredPublishers do
 		local publisher = context.deferredPublishers[i]
-		context.dataChangeTemp[i + insertOffset] = publisher
+		if key == nil or context.publisherKeys[publisher][key] then
+			tinsert(context.dataChangeTemp, publisher)
+		end
 		local id = context.publishers[publisher]
 		maxId = id > maxId and id or maxId
 	end
@@ -292,7 +299,7 @@ function STATE_METHODS:_CallPublishersHandleData(key)
 		local publisher = context.dataChangeTemp[i]
 		local id = context.publishers[publisher]
 		if id and id <= maxId and not context.disabled[publisher] then
-			publisher:_HandleData(data, key) ---@diagnostic disable-line: invisible
+			publisher:_HandleData(data) ---@diagnostic disable-line: invisible
 		end
 	end
 	wipe(context.dataChangeTemp)
@@ -355,6 +362,7 @@ function State.Create(schema)
 		schema = schema,
 		data = data,
 		publishers = {},
+		publisherKeys = {},
 		deferredPublishers = {},
 		disabled = {},
 		autoDeferred = false,

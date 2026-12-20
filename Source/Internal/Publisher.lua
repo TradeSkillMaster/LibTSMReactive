@@ -57,7 +57,7 @@ function ReactivePublisher.__private:_Acquire(codeGen, subject)
 	self._subject = subject
 	self._compiled, self._optimizeResult = codeGen:Commit(self._context, self._optimizeKeys)
 	assert(not self._subject:_RequiresOptimized() or self._optimizeResult)
-	self._subject:_AddPublisher(self)
+	self._subject:_AddPublisher(self, self._optimizeKeys)
 end
 
 function ReactivePublisher.__private:_Release()
@@ -126,11 +126,8 @@ end
 -- ============================================================================
 
 ---@private
-function ReactivePublisher:_HandleData(data, optimizeKey)
+function ReactivePublisher:_HandleData(data)
 	assert(self._compiled)
-	if optimizeKey and self._optimizeResult and not self._optimizeKeys[optimizeKey] then
-		return
-	end
 	self._compiled:HandleData(data, self._context)
 end
 

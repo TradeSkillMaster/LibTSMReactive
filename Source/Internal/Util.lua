@@ -46,7 +46,7 @@ local STEP = EnumType.New("PUBLISHER_STEP", {
 Util.PUBLISHER_STEP = STEP
 
 ---@class ReactiveSubject<T>
----@field _AddPublisher fun(self: ReactiveSubject<T>, publisher: ReactivePublisher)
+---@field _AddPublisher fun(self: ReactiveSubject<T>, publisher: ReactivePublisher, keys: table<string,boolean>)
 ---@field _RemovePublisher fun(self: ReactiveSubject<T>, publisher: ReactivePublisher)
 ---@field _SetPublisherDisabled fun(self: ReactiveSubject<T>, publisher: ReactivePublisher, disabled: boolean)
 ---@field _GetInitialValue fun(self: ReactiveSubject<T>): T
