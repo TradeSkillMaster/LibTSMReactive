@@ -277,11 +277,13 @@ function STATE_METHODS:_CallPublishersHandleData(key)
 	if #context.dataChangeTemp ~= 0 then
 		error("Temp table is not empty")
 	end
+	local numPublishers = 0
 	local maxId = 0
 	for i = 1, #context.publishers do
 		local publisher = context.publishers[i]
 		if key == nil or context.publisherKeys[publisher][key] then
-			tinsert(context.dataChangeTemp, publisher)
+			numPublishers = numPublishers + 1
+			context.dataChangeTemp[numPublishers] = publisher
 		end
 		local id = context.publishers[publisher]
 		maxId = id > maxId and id or maxId
@@ -289,7 +291,8 @@ function STATE_METHODS:_CallPublishersHandleData(key)
 	for i = 1, #context.deferredPublishers do
 		local publisher = context.deferredPublishers[i]
 		if key == nil or context.publisherKeys[publisher][key] then
-			tinsert(context.dataChangeTemp, publisher)
+			numPublishers = numPublishers + 1
+			context.dataChangeTemp[numPublishers] = publisher
 		end
 		local id = context.publishers[publisher]
 		maxId = id > maxId and id or maxId
