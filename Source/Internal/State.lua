@@ -177,9 +177,7 @@ function STATE_METHODS:SetAutoDisable(disable)
 end
 
 ---Returns an iterator which executes exactly once with auto store paused within the loop body.
----@return function
----@return any
----@return any
+---@return fun(): table
 function STATE_METHODS:WithAutoStorePaused()
 	return private.contextManager:With(self)
 end
