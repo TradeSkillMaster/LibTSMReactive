@@ -81,13 +81,11 @@ function UIManager:AddCancellable(publisher)
 	publisher:StoreIn(self._cancellables)
 end
 
----Processes an action whenever a value is published.
+---Processes an action whenever a value is published (passing through the value).
 ---@param action string The action to be processed
 ---@param publisher ReactivePublisherSchema The publisher
 function UIManager:ProcessActionFromPublisher(action, publisher)
-	publisher
-		:ReplaceWith(action)
-		:CallMethod(self, "ProcessAction")
+	publisher:CallFunction(self:CallbackToProcessAction(action))
 		:StoreIn(self._cancellables)
 end
 
